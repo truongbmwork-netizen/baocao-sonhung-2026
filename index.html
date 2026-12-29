@@ -1571,7 +1571,7 @@
       </div>
       <div class="masthead__meta">
         <span class="period-tag">Báo cáo 2026 &middot; 01/01 đến 28/12</span>
-        <button type="button" class="btn-ghost" onclick="window.print()">
+        <button type="button" class="btn-ghost" onclick="printReport()">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/>
           </svg>
@@ -2436,21 +2436,49 @@
     const rootStyle = getComputedStyle(document.documentElement);
     const tok = (name) => rootStyle.getPropertyValue(name).trim();
 
+    // Resolve CSS OKLCH tokens into standard rgb(...) so Chart.js / @kurkle/color
+    // parses and renders identically across all browsers, WebViews, and DPIs.
+    const _colorProbeCtx = document.createElement('canvas').getContext('2d');
+    const _colorProbeEl = document.createElement('span');
+    _colorProbeEl.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden;pointer-events:none;visibility:hidden;';
+    document.body.appendChild(_colorProbeEl);
+    function resolveColor(varName) {
+      _colorProbeEl.style.color = `var(${varName})`;
+      const computed = getComputedStyle(_colorProbeEl).color;
+      if (!computed) return '';
+      if (computed.startsWith('rgb')) return computed;
+      if (_colorProbeCtx) {
+        try {
+          _colorProbeCtx.clearRect(0, 0, 1, 1);
+          _colorProbeCtx.fillStyle = computed;
+          _colorProbeCtx.fillRect(0, 0, 1, 1);
+          const d = _colorProbeCtx.getImageData(0, 0, 1, 1).data;
+          if (d[3] > 0) {
+            return d[3] === 255
+              ? `rgb(${d[0]}, ${d[1]}, ${d[2]})`
+              : `rgba(${d[0]}, ${d[1]}, ${d[2]}, ${(d[3] / 255).toFixed(3)})`;
+          }
+        } catch (e) {}
+      }
+      return computed;
+    }
+
     const COLORS = {
-      navy: tok('--color-accent'),
-      navySoft: tok('--color-accent-soft'),
-      green: tok('--color-green-chart'),
-      greenText: tok('--color-green'),
-      greenSoft: tok('--color-green-soft'),
-      ink: tok('--color-ink'),
-      ink2: tok('--color-ink-2'),
-      muted: tok('--color-muted'),
-      rule: tok('--color-rule'),
-      rule2: tok('--color-rule-2'),
-      slate: tok('--color-slate-bar'),
-      pink: tok('--color-pink-bar'),
-      paper: tok('--color-paper'),
+      navy: resolveColor('--color-accent'),
+      navySoft: resolveColor('--color-accent-soft'),
+      green: resolveColor('--color-green-chart'),
+      greenText: resolveColor('--color-green'),
+      greenSoft: resolveColor('--color-green-soft'),
+      ink: resolveColor('--color-ink'),
+      ink2: resolveColor('--color-ink-2'),
+      muted: resolveColor('--color-muted'),
+      rule: resolveColor('--color-rule'),
+      rule2: resolveColor('--color-rule-2'),
+      slate: resolveColor('--color-slate-bar'),
+      pink: resolveColor('--color-pink-bar'),
+      paper: resolveColor('--color-paper'),
     };
+    _colorProbeEl.remove();
 
     const FONT_BODY = tok('--font-body');
     const FONT_DISPLAY = tok('--font-display');
@@ -2459,7 +2487,10 @@
     if (hasChart) {
       Chart.defaults.font.family = FONT_BODY;
       Chart.defaults.color = COLORS.ink2;
-      Chart.defaults.animation = { duration: 220 };
+      if (Chart.defaults.animation && typeof Chart.defaults.animation === 'object') {
+        Chart.defaults.animation.duration = 200;
+        Chart.defaults.animation.easing = 'easeOutQuart';
+      }
       Chart.defaults.plugins.legend.labels.usePointStyle = true;
       Chart.defaults.plugins.legend.labels.boxWidth = 8;
       Chart.defaults.plugins.tooltip.backgroundColor = COLORS.ink;
@@ -2472,10 +2503,25 @@
     const charts = {};
     const tabChartsBuilt = { overview: false, facebook: false, google: false, crm: false };
 
-    function chartFallback(id) {
+    function chartFallback(id, msg) {
       const el = document.getElementById(id);
       if (!el || !el.parentElement) return;
-      el.parentElement.innerHTML = '<div class="empty-state" style="padding:24px;"><p class="empty-state__desc" style="margin:0;">Cần kết nối Internet để tải thư viện biểu đồ Chart.js. Các bảng số liệu chi tiết bên dưới vẫn xem đầy đủ offline.</p></div>';
+      const text = msg || 'Cần kết nối Internet để tải thư viện biểu đồ Chart.js. Các bảng số liệu chi tiết bên dưới vẫn xem đầy đủ offline.';
+      el.parentElement.innerHTML = `<div class="empty-state" style="padding:24px;"><p class="empty-state__desc" style="margin:0;">${esc(text)}</p></div>`;
+    }
+
+    function makeChart(id, config) {
+      const canvas = document.getElementById(id);
+      if (!canvas) return null;
+      try {
+        const existing = Chart.getChart(canvas);
+        if (existing) existing.destroy();
+        return new Chart(canvas, config);
+      } catch (err) {
+        console.error('Chart render error for', id, err);
+        chartFallback(id, 'Không thể hiển thị biểu đồ trên trình duyệt này. Vui lòng xem số liệu chi tiết ở các bảng bên dưới.');
+        return null;
+      }
     }
 
     function baseOptions(extra = {}) {
@@ -2503,7 +2549,7 @@
         return;
       }
       const labels = REPORT_DATA.months.map(m => m.label);
-      charts.ovDual = new Chart(document.getElementById('chartOvDual'), {
+      charts.ovDual = makeChart('chartOvDual', {
         type: 'bar',
         data: {
           labels,
@@ -2540,7 +2586,7 @@
       });
 
       const qLabels = REPORT_DATA.quarters.map(q => q.quarter);
-      charts.ovQuarter = new Chart(document.getElementById('chartOvQuarter'), {
+      charts.ovQuarter = makeChart('chartOvQuarter', {
         type: 'bar',
         data: {
           labels: qLabels,
@@ -2667,7 +2713,7 @@
       }
 
       const labels = REPORT_DATA.months.map(m => m.label);
-      charts.fbVF = new Chart(document.getElementById('chartFbViewsFollow'), {
+      charts.fbVF = makeChart('chartFbViewsFollow', {
         type: 'bar',
         data: {
           labels,
@@ -2705,7 +2751,7 @@
         })
       });
 
-      charts.fbMsg = new Chart(document.getElementById('chartFbMsg'), {
+      charts.fbMsg = makeChart('chartFbMsg', {
         type: 'bar',
         data: {
           labels,
@@ -2717,7 +2763,7 @@
         options: baseOptions()
       });
 
-      charts.fbFmt = new Chart(document.getElementById('chartFbFormats'), {
+      charts.fbFmt = makeChart('chartFbFormats', {
         type: 'bar',
         data: {
           labels: REPORT_DATA.fb.formats.map(f => f.type),
@@ -2739,7 +2785,7 @@
       });
 
       const ages = REPORT_DATA.fb.audience.ages;
-      charts.fbAge = new Chart(document.getElementById('chartFbAge'), {
+      charts.fbAge = makeChart('chartFbAge', {
         type: 'bar',
         data: {
           labels: ages.map(a => a.group),
@@ -2868,7 +2914,7 @@
       }
 
       const labels = REPORT_DATA.months.map(m => m.label);
-      charts.gscTrend = new Chart(document.getElementById('chartGscTrend'), {
+      charts.gscTrend = makeChart('chartGscTrend', {
         type: 'bar',
         data: {
           labels,
@@ -2906,7 +2952,7 @@
         })
       });
 
-      charts.gaUsers = new Chart(document.getElementById('chartGaUsers'), {
+      charts.gaUsers = makeChart('chartGaUsers', {
         type: 'bar',
         data: {
           labels,
@@ -3156,7 +3202,7 @@
         return;
       }
 
-      charts.crmMonthly = new Chart(document.getElementById('chartCrmMonthly'), {
+      charts.crmMonthly = makeChart('chartCrmMonthly', {
         type: 'bar',
         data: {
           labels: sh.monthly.map(m => m.label),
@@ -3168,7 +3214,7 @@
         options: baseOptions()
       });
 
-      charts.crmCourses = new Chart(document.getElementById('chartCrmCourses'), {
+      charts.crmCourses = makeChart('chartCrmCourses', {
         type: 'bar',
         data: {
           labels: sh.courses.map(c => c.name),
@@ -3189,7 +3235,7 @@
         })
       });
 
-      charts.crmChannels = new Chart(document.getElementById('chartCrmChannels'), {
+      charts.crmChannels = makeChart('chartCrmChannels', {
         type: 'bar',
         data: {
           labels: sb.channels.map(c => c.name),
@@ -3303,7 +3349,29 @@
       renderArchive();
     }
 
-    /* ============ TAB SWITCHING ============ */
+    /* ============ TAB SWITCHING & SAFE PRINT ============ */
+    function refreshTabCharts(tabName, instant = false) {
+      const map = {
+        overview: ['ovDual', 'ovQuarter'],
+        facebook: ['fbVF', 'fbMsg', 'fbFmt', 'fbAge'],
+        google: ['gscTrend', 'gaUsers'],
+        crm: ['crmMonthly', 'crmCourses', 'crmChannels'],
+      };
+      (map[tabName] || []).forEach(k => {
+        const ch = charts[k];
+        if (!ch) return;
+        ch.resize();
+        ch.update(instant ? 'none' : undefined);
+      });
+    }
+
+    function ensureTabBuilt(tabName) {
+      if (tabName === 'overview') buildOverviewCharts();
+      else if (tabName === 'facebook') buildFacebookTab();
+      else if (tabName === 'google') buildGoogleTab();
+      else if (tabName === 'crm') buildCrmTab();
+    }
+
     function switchTab(tabName) {
       document.querySelectorAll('.tab-btn').forEach(btn => {
         const active = btn.dataset.tab === tabName;
@@ -3312,22 +3380,31 @@
       document.querySelectorAll('.tab-panel').forEach(panel => {
         panel.classList.toggle('is-active', panel.id === 'panel-' + tabName);
       });
-      if (tabName === 'overview') {
-        buildOverviewCharts();
-        if (charts.ovDual) charts.ovDual.resize();
-        if (charts.ovQuarter) charts.ovQuarter.resize();
-      } else if (tabName === 'facebook') {
-        buildFacebookTab();
-        ['fbVF', 'fbMsg', 'fbFmt', 'fbAge'].forEach(k => charts[k] && charts[k].resize());
-      } else if (tabName === 'google') {
-        buildGoogleTab();
-        ['gscTrend', 'gaUsers'].forEach(k => charts[k] && charts[k].resize());
-      } else if (tabName === 'crm') {
-        buildCrmTab();
-        ['crmMonthly', 'crmCourses', 'crmChannels'].forEach(k => charts[k] && charts[k].resize());
-      }
+      requestAnimationFrame(() => {
+        const alreadyBuilt = !!tabChartsBuilt[tabName];
+        ensureTabBuilt(tabName);
+        if (alreadyBuilt) refreshTabCharts(tabName, true);
+      });
       window.scrollTo({ top: 0, behavior: 'instant' });
     }
+
+    function ensureAllChartsBuilt() {
+      const panels = [...document.querySelectorAll('.tab-panel')];
+      const prevActive = panels.map(p => p.classList.contains('is-active'));
+      panels.forEach(p => p.classList.add('is-active'));
+      ['overview', 'facebook', 'google', 'crm'].forEach(tab => {
+        ensureTabBuilt(tab);
+        refreshTabCharts(tab, true);
+      });
+      panels.forEach((p, idx) => p.classList.toggle('is-active', prevActive[idx]));
+    }
+
+    function printReport() {
+      ensureAllChartsBuilt();
+      requestAnimationFrame(() => window.print());
+    }
+
+    window.addEventListener('beforeprint', ensureAllChartsBuilt);
 
     /* ============ HERO NUMBER TICK ============ */
     function animateHeroTick() {
