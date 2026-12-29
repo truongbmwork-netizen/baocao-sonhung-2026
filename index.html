@@ -2487,10 +2487,7 @@
     if (hasChart) {
       Chart.defaults.font.family = FONT_BODY;
       Chart.defaults.color = COLORS.ink2;
-      if (Chart.defaults.animation && typeof Chart.defaults.animation === 'object') {
-        Chart.defaults.animation.duration = 200;
-        Chart.defaults.animation.easing = 'easeOutQuart';
-      }
+      Chart.defaults.animation = false;
       Chart.defaults.plugins.legend.labels.usePointStyle = true;
       Chart.defaults.plugins.legend.labels.boxWidth = 8;
       Chart.defaults.plugins.tooltip.backgroundColor = COLORS.ink;
